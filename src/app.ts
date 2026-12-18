@@ -2,6 +2,7 @@ import { Media, MediaDetails, WatchStatus } from './core/models.js';
 import { MovieFactory, SeriesFactory, MediaFactorySelector } from './core/factory.js';
 import { TmdbCatalogAdapter, RawTmdbClient } from './services/tmdb-adapter.js';
 import { WatchlistStore } from './core/watchlist.js';
+import { AddMediaCommand, RemoveMediaCommand, ChangeWatchStatusCommand, ChangeRatingCommand, CommandManager } from './core/command.js';
 import { ActivityLogObserver, StatisticsObserver } from './core/observer.js';
 import { WatchlistSorter, NewestFirstStrategy, PersonalRatingStrategy, TitleAZStrategy } from './core/strategy.js';
 
@@ -14,6 +15,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 const catalog = new TmdbCatalogAdapter(new RawTmdbClient()); // Adapter: Target + Adapter + Adaptee
 const factory = new MediaFactorySelector(new MovieFactory(), new SeriesFactory()); // Factory Method
 const watchlist = new WatchlistStore(localStorage); // Observer: ConcreteSubject
+const commandManager = new CommandManager(); // Command: Invoker
 const sorter = new WatchlistSorter(new NewestFirstStrategy()); // Strategy: Context
 const stats = new StatisticsObserver(renderStats);
 const activity = new ActivityLogObserver(renderActivity);
@@ -71,6 +73,15 @@ function renderWatchlist(): void {
   const items = sorter.sort(watchlist.getItems()); // Strategy, davranışın çalışma anında değiştirilmesi
   $('watchlist-grid').innerHTML = items.length ? items.map(item => mediaCard(item.media, true)).join('') : '<div class="empty-state"><span>☆</span><h3>Listen henüz boş</h3><p>Keşfet bölümünden ilk filmini veya dizini ekle.</p><button class="secondary-btn" id="empty-discover">Keşfete git</button></div>';
   $('nav-count').textContent = String(items.length);
+  updateCommandButtons();
+}
+function updateCommandButtons(): void {
+  $<HTMLButtonElement>('undo-button').disabled = !commandManager.canUndo();
+  $<HTMLButtonElement>('redo-button').disabled = !commandManager.canRedo();
+}
+function runCommand(command: Parameters<CommandManager["execute"]>[0], success: string): void {
+  if (commandManager.execute(command)) notice(success);
+  updateCommandButtons();
 }
 function renderStats(values: { total: number; planned: number; watching: number; completed: number }): void {
   for (const key of ['total', 'planned', 'watching', 'completed'] as const) $(`count-${key}`).textContent = String(values[key]);
@@ -154,10 +165,12 @@ document.addEventListener('click', event => {
   const key = action?.dataset.key;
   if (action && key) {
     if (action.dataset.action === 'details') void showDetails(key);
-    if (action.dataset.action === 'remove') { if (watchlist.remove(key)) notice('Listeden kaldırıldı.'); }
+    if (action.dataset.action === 'remove') {
+      runCommand(new RemoveMediaCommand(watchlist, key), 'Listeden kaldırıldı.');
+    }
     if (action.dataset.action === 'add') {
       const item = locate(key);
-      if (item && watchlist.add(item)) { notice(`${item.title} listene eklendi.`); renderWatchlist(); }
+      if (item) runCommand(new AddMediaCommand(watchlist, item), `${item.title} listene eklendi.`);
     }
   }
   if (target.closest('#empty-discover')) setView('discover');
@@ -168,12 +181,20 @@ document.addEventListener('change', event => {
   const key = target.dataset.key;
   if (!key) return;
   if (action === 'status') {
-    if (watchlist.setStatus(key, target.value as WatchStatus)) notice('İzleme durumu güncellendi.');
+    runCommand(new ChangeWatchStatusCommand(watchlist, key, target.value as WatchStatus), 'İzleme durumu güncellendi.');
   }
   if (action === 'rating') {
     const score = target.value ? Number(target.value) : null;
-    if (watchlist.setRating(key, score)) notice('Puanın kaydedildi.');
+    runCommand(new ChangeRatingCommand(watchlist, key, score), 'Puanın kaydedildi.');
   }
+});
+$('undo-button').addEventListener('click', () => {
+  if (commandManager.undo()) notice('Son işlem geri alındı.');
+  updateCommandButtons();
+});
+$('redo-button').addEventListener('click', () => {
+  if (commandManager.redo()) notice('İşlem yeniden uygulandı.');
+  updateCommandButtons();
 });
 $('search-button').addEventListener('click', () => void runSearch(1));
 $<HTMLInputElement>('search-input').addEventListener('keydown', event => { if (event.key === 'Enter') void runSearch(1); });

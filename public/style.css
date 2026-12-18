@@ -26,3 +26,10 @@
 .tmdb-attribution img { width:95px; height:auto; display:block; }
 .tmdb-attribution span { line-height:1.5; }
 @media(max-width:580px){.tmdb-attribution{align-items:flex-start; flex-direction:column}}
+
+/* Command: izleme listesi işlemlerini geri al / yinele */
+.watchlist-tools { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.command-buttons { display:flex; gap:8px; }
+.command-buttons .secondary-btn { padding:9px 13px; font-size:12px; }
+.command-buttons .secondary-btn:disabled { opacity:.40; cursor:not-allowed; }
+@media(max-width:580px){.watchlist-tools{width:100%; justify-content:space-between}.command-buttons .secondary-btn{padding:9px 10px}}

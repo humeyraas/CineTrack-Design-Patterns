@@ -43,6 +43,16 @@ export class WatchlistStore implements IWatchlistSubject {
     this.notify({ type: "added", title: media.title, key, info: "izleme listesine eklendi" });
     return true;
   }
+  /** Command geri al için: silinmiş kaydı eski puan, durum ve tarihiyle geri koyar. */
+  restore(item: WatchlistItem, index = this.items.length): boolean {
+    const key = `${item.media.kind}:${item.media.id}`;
+    if (!this.isValidItem(item) || this.getByKey(key)) return false;
+    const copy: WatchlistItem = { ...item, media: { ...item.media, genreIds: [...item.media.genreIds] } };
+    const safeIndex = Math.max(0, Math.min(this.items.length, index));
+    this.items.splice(safeIndex, 0, copy);
+    this.notify({ type: "added", title: item.media.title, key, info: "listeye geri alındı" });
+    return true;
+  }
   remove(key: string): boolean {
     const existing = this.getByKey(key);
     if (!existing) return false;
