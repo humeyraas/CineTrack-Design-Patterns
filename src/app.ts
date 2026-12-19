@@ -5,8 +5,9 @@ import { WatchlistStore } from './core/watchlist.js';
 import { AddMediaCommand, RemoveMediaCommand, ChangeWatchStatusCommand, ChangeRatingCommand, CommandManager } from './core/command.js';
 import { ActivityLogObserver, StatisticsObserver } from './core/observer.js';
 import { WatchlistSorter, NewestFirstStrategy, PersonalRatingStrategy, TitleAZStrategy } from './core/strategy.js';
+import { UserPreferences, SortPreference } from './core/preferences.js';
 
-/** CineTrack UI - 4 GoF kalıbı hazır araçlarla değil, src/core ve src/services altında uygulandı. */
+/** CineTrack UI - GoF kalıpları hazır araçlar yerine kendi sınıflarımızla uygulanır. */
 const $ = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
   if (!element) throw new Error(`HTML öğesi bulunamadı: ${id}`);
@@ -14,9 +15,14 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 const catalog = new TmdbCatalogAdapter(new RawTmdbClient()); // Adapter: Target + Adapter + Adaptee
 const factory = new MediaFactorySelector(new MovieFactory(), new SeriesFactory()); // Factory Method
+const preferences = UserPreferences.getInstance(localStorage); // Singleton: tek kullanıcı tercihi yöneticisi
+const savedPreferences = preferences.getSnapshot();
+document.documentElement.dataset.theme = savedPreferences.theme;
 const watchlist = new WatchlistStore(localStorage); // Observer: ConcreteSubject
 const commandManager = new CommandManager(); // Command: Invoker
-const sorter = new WatchlistSorter(new NewestFirstStrategy()); // Strategy: Context
+const sortStrategy = (sort: SortPreference) => sort === 'rating' ? new PersonalRatingStrategy()
+  : sort === 'title' ? new TitleAZStrategy() : new NewestFirstStrategy();
+const sorter = new WatchlistSorter(sortStrategy(savedPreferences.sort)); // Strategy: Context
 const stats = new StatisticsObserver(renderStats);
 const activity = new ActivityLogObserver(renderActivity);
 watchlist.attach(stats);
@@ -26,7 +32,7 @@ let currentPage = 1;
 let totalPages = 1;
 let searchRequestId = 0;
 let activeFilter = 'all';
-let activeView: 'discover' | 'watchlist' | 'stats' = 'discover';
+let activeView: 'discover' | 'watchlist' | 'stats' | 'preferences' = 'discover';
 let toastTimeout = 0;
 const escapeHTML = (value: string): string => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
 const labelStatus = (v: WatchStatus): string => ({ planned: 'İzleyeceğim', watching: 'İzliyorum', completed: 'Tamamladım' })[v];
@@ -94,15 +100,22 @@ function renderStats(values: { total: number; planned: number; watching: number;
 function renderActivity(entries: readonly { message: string; createdAt: string }[]): void {
   $('activity-feed').innerHTML = entries.length ? entries.map(entry => `<div class="activity-row"><span class="activity-dot"></span><div><p>${escapeHTML(entry.message)}</p><small>${escapeHTML(entry.createdAt)}</small></div></div>`).join('') : '<p class="empty-small">Henüz işlem yok. İzleme listene bir yapım ekle.</p>';
 }
+function renderPreferences(): void {
+  const options = preferences.getSnapshot(); // Singleton: bütün tercihler tek yöneticiden gelir
+  $<HTMLSelectElement>('theme-select').value = options.theme;
+  $<HTMLSelectElement>('default-status-select').value = options.defaultStatus;
+  $<HTMLSelectElement>('preferred-sort-select').value = options.sort;
+}
 function setView(view: typeof activeView): void {
   activeView = view;
-  for (const name of ['discover', 'watchlist', 'stats'] as const) {
+  for (const name of ['discover', 'watchlist', 'stats', 'preferences'] as const) {
     $(`${name}-section`).classList.toggle('hidden', name !== view);
   }
   document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach(btn => btn.classList.toggle('active', btn.dataset.view === view));
   $('hero').classList.toggle('hidden', view !== 'discover');
   if (view === 'watchlist') renderWatchlist();
   if (view === 'stats') { stats.recalculate(watchlist.getItems()); renderActivity(activity.getEntries()); }
+  if (view === 'preferences') renderPreferences();
 }
 async function runSearch(page = 1): Promise<void> {
   const requestId = ++searchRequestId;
@@ -158,7 +171,7 @@ async function showDetails(key: string): Promise<void> {
 document.addEventListener('click', event => {
   const target = event.target as HTMLElement;
   const nav = target.closest<HTMLButtonElement>('[data-view]');
-  if (nav?.dataset.view && ['discover', 'watchlist', 'stats'].includes(nav.dataset.view)) {
+  if (nav?.dataset.view && ['discover', 'watchlist', 'stats', 'preferences'].includes(nav.dataset.view)) {
     setView(nav.dataset.view as typeof activeView); return;
   }
   const action = target.closest<HTMLElement>('[data-action]');
@@ -170,7 +183,7 @@ document.addEventListener('click', event => {
     }
     if (action.dataset.action === 'add') {
       const item = locate(key);
-      if (item) runCommand(new AddMediaCommand(watchlist, item), `${item.title} listene eklendi.`);
+      if (item) runCommand(new AddMediaCommand(watchlist, item, preferences.getSnapshot().defaultStatus), `${item.title} listene eklendi.`);
     }
   }
   if (target.closest('#empty-discover')) setView('discover');
@@ -206,8 +219,32 @@ $<HTMLSelectElement>('media-filter').addEventListener('change', event => {
 });
 $<HTMLSelectElement>('sort-select').addEventListener('change', event => {
   const value = (event.currentTarget as HTMLSelectElement).value;
-  sorter.setStrategy(value === 'rating' ? new PersonalRatingStrategy() : value === 'title' ? new TitleAZStrategy() : new NewestFirstStrategy());
+  preferences.setSort(value as SortPreference);
+  sorter.setStrategy(sortStrategy(preferences.getSnapshot().sort));
   renderWatchlist();
+});
+// Singleton: tercihleri tek nesneden okuyup yazarız; sayfa yenilemede korunurlar.
+$<HTMLSelectElement>('theme-select').addEventListener('change', event => {
+  const theme = (event.currentTarget as HTMLSelectElement).value;
+  if (theme !== 'dark' && theme !== 'light') return;
+  preferences.setTheme(theme);
+  document.documentElement.dataset.theme = preferences.getSnapshot().theme;
+  notice('Tema tercihin kaydedildi.');
+});
+$<HTMLSelectElement>('default-status-select').addEventListener('change', event => {
+  const status = (event.currentTarget as HTMLSelectElement).value;
+  if (status !== 'planned' && status !== 'watching' && status !== 'completed') return;
+  preferences.setDefaultStatus(status);
+  notice('Varsayılan izleme listesi kaydedildi.');
+});
+$<HTMLSelectElement>('preferred-sort-select').addEventListener('change', event => {
+  const sort = (event.currentTarget as HTMLSelectElement).value;
+  if (sort !== 'newest' && sort !== 'rating' && sort !== 'title') return;
+  preferences.setSort(sort);
+  sorter.setStrategy(sortStrategy(preferences.getSnapshot().sort));
+  $<HTMLSelectElement>('sort-select').value = sort;
+  renderWatchlist();
+  notice('Sıralama tercihin kaydedildi.');
 });
 $('hero-button').addEventListener('click', () => { setView('discover'); $<HTMLInputElement>('search-input').focus(); });
 $('close-modal').addEventListener('click', () => $<HTMLDialogElement>('details-modal').close());
@@ -221,6 +258,8 @@ async function bootstrap(): Promise<void> {
     $('mode-badge').textContent = mode === 'demo' ? '● Demo mod' : '● TMDB canlı';
     // Boş arama canlı modda haftalık öne çıkan yapımları getirir.
   } catch { $('mode-badge').textContent = '● Bağlantı kontrol ediliyor'; }
+  $<HTMLSelectElement>('sort-select').value = preferences.getSnapshot().sort;
+  renderPreferences();
   setView('discover');
   await runSearch();
 }

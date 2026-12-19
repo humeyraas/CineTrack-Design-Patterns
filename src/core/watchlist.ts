@@ -36,10 +36,11 @@ export class WatchlistStore implements IWatchlistSubject {
   getByKey(key: string): WatchlistItem | undefined {
     return this.getItems().find(item => `${item.media.kind}:${item.media.id}` === key);
   }
-  add(media: MediaDetails): boolean {
+  add(media: MediaDetails, status: WatchStatus = "planned"): boolean {
+    if (!["planned", "watching", "completed"].includes(status)) return false;
     const key = `${media.kind}:${media.id}`;
     if (this.getByKey(key)) return false;
-    this.items.push({ media: { ...media }, status: "planned", personalRating: null, addedAt: new Date().toISOString() });
+    this.items.push({ media: { ...media }, status, personalRating: null, addedAt: new Date().toISOString() });
     this.notify({ type: "added", title: media.title, key, info: "izleme listesine eklendi" });
     return true;
   }

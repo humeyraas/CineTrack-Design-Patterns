@@ -11,8 +11,8 @@ export interface IWatchlistCommand {
 /** ConcreteCommand: yapımı listeye ekler; geri alırken aynı yapımı siler. */
 export class AddMediaCommand implements IWatchlistCommand {
   readonly description = "Listeye ekle";
-  constructor(private readonly receiver: WatchlistStore, private readonly media: MediaDetails) {}
-  execute(): boolean { return this.receiver.add(this.media); }
+  constructor(private readonly receiver: WatchlistStore, private readonly media: MediaDetails, private readonly status: WatchStatus = "planned") {}
+  execute(): boolean { return this.receiver.add(this.media, this.status); }
   undo(): boolean { return this.receiver.remove(`${this.media.kind}:${this.media.id}`); }
 }
 
