@@ -6,6 +6,7 @@ import { AddMediaCommand, RemoveMediaCommand, ChangeWatchStatusCommand, ChangeRa
 import { ActivityLogObserver, StatisticsObserver } from './core/observer.js';
 import { WatchlistSorter, NewestFirstStrategy, PersonalRatingStrategy, TitleAZStrategy } from './core/strategy.js';
 import { UserPreferences, SortPreference } from './core/preferences.js';
+import { CineTrackFacade } from './services/cinetrack-facade.js';
 
 /** CineTrack UI - GoF kalıpları hazır araçlar yerine kendi sınıflarımızla uygulanır. */
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -20,6 +21,7 @@ const savedPreferences = preferences.getSnapshot();
 document.documentElement.dataset.theme = savedPreferences.theme;
 const watchlist = new WatchlistStore(localStorage); // Observer: ConcreteSubject
 const commandManager = new CommandManager(); // Command: Invoker
+const detailsFacade = new CineTrackFacade(catalog, factory, watchlist, commandManager); // Facade: tek detay akışı
 const sortStrategy = (sort: SortPreference) => sort === 'rating' ? new PersonalRatingStrategy()
   : sort === 'title' ? new TitleAZStrategy() : new NewestFirstStrategy();
 const sorter = new WatchlistSorter(sortStrategy(savedPreferences.sort)); // Strategy: Context
@@ -31,6 +33,7 @@ let searchResults: MediaDetails[] = [];
 let currentPage = 1;
 let totalPages = 1;
 let searchRequestId = 0;
+let detailRequestId = 0;
 let activeFilter = 'all';
 let activeView: 'discover' | 'watchlist' | 'stats' | 'preferences' = 'discover';
 let toastTimeout = 0;
@@ -148,15 +151,28 @@ function locate(key: string): MediaDetails | undefined {
 async function showDetails(key: string): Promise<void> {
   const details = locate(key);
   if (!details) return notice('Yapım bulunamadı.');
+  const requestId = ++detailRequestId;
+  // Facade: model, liste üyeliği ve oyuncu isteği tek yerden hazırlanır.
+  const { media, watchlistItem, castPromise } = detailsFacade.prepareDetails(details);
   const poster = imgUrl(details.posterPath);
-  const isListed = !!watchlist.getByKey(key);
-  const media = factory.create(details);
-  $('details-content').innerHTML = `<div class="detail-layout"><div class="detail-poster">${poster ? `<img src="${poster}" alt="${escapeHTML(media.title)} afişi" />` : `<div class="poster-fallback ${media.kind === 'movie' ? 'movie' : 'series'}"><span>◈</span><strong>${escapeHTML(media.title)}</strong></div>`}</div><div class="detail-text"><span class="eyebrow">${media.getTypeLabel().toUpperCase()} · ${media.getDateLabel().toUpperCase()} ${escapeHTML(year(details.releaseDate))}</span><h2>${escapeHTML(media.title)}</h2><span class="detail-rating">★ ${details.voteAverage.toFixed(1)} / 10</span><p>${escapeHTML(details.overview)}</p><h3>Oyuncular</h3><div id="cast-list" class="cast-list">Oyuncular yükleniyor…</div><button class="primary-btn" data-action="add" data-key="${key}" ${isListed ? 'disabled' : ''}>${isListed ? '✓ Listemde' : '+ Listeme ekle'}</button></div></div>`;
+  const savedControls = watchlistItem
+    ? `<div class="detail-watchlist"><strong>Listemde</strong>
+      <label>İzleme durumu <select data-action="detail-status" data-key="${media.key}">
+        <option value="planned" ${watchlistItem.status === 'planned' ? 'selected' : ''}>İzleyeceğim</option>
+        <option value="watching" ${watchlistItem.status === 'watching' ? 'selected' : ''}>İzliyorum</option>
+        <option value="completed" ${watchlistItem.status === 'completed' ? 'selected' : ''}>Tamamladım</option>
+      </select></label>
+      <label>Puanım <select data-action="detail-rating" data-key="${media.key}">
+        <option value="">Puan yok</option>
+        ${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}" ${watchlistItem.personalRating === i + 1 ? 'selected' : ''}>${i + 1}/10</option>`).join('')}
+      </select></label></div>`
+    : `<button class="primary-btn" data-action="detail-add" data-key="${media.key}">+ Listeme ekle</button>`;
+  $('details-content').innerHTML = `<div class="detail-layout"><div class="detail-poster">${poster ? `<img src="${poster}" alt="${escapeHTML(media.title)} afişi" />` : `<div class="poster-fallback ${media.kind === 'movie' ? 'movie' : 'series'}"><span>◈</span><strong>${escapeHTML(media.title)}</strong></div>`}</div><div class="detail-text"><span class="eyebrow">${media.getTypeLabel().toUpperCase()} · ${media.getDateLabel().toUpperCase()} ${escapeHTML(year(details.releaseDate))}</span><h2>${escapeHTML(media.title)}</h2><span class="detail-rating">★ ${Number.isFinite(details.voteAverage) ? details.voteAverage.toFixed(1) : '–'} / 10</span><p>${escapeHTML(details.overview)}</p>${savedControls}<h3>Oyuncular</h3><div id="cast-list" class="cast-list">Oyuncular yükleniyor…</div></div></div>`;
   const dialog = $<HTMLDialogElement>('details-modal');
   if (!dialog.open) dialog.showModal();
   try {
-    const cast = await catalog.getCastMembers(details.kind, details.id);
-    // API'den gelen metinler escapeHTML ile korunur; profil yolları doğrulanır.
+    const cast = await castPromise;
+    if (requestId !== detailRequestId || !dialog.open) return;
     $('cast-list').innerHTML = cast.length
       ? `<div class="cast-grid">${cast.map(actor => {
           const photo = actor.profilePath && /^\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(actor.profilePath)
@@ -164,7 +180,9 @@ async function showDetails(key: string): Promise<void> {
           return `<div class="cast-member">${photo ? `<img src="${photo}" alt="${escapeHTML(actor.name)}" loading="lazy" />` : '<div class="cast-placeholder">★</div>'}<strong>${escapeHTML(actor.name)}</strong><small>${escapeHTML(actor.character)}</small></div>`;
         }).join('')}</div>`
       : 'Oyuncu bilgisi bulunamadı.';
-  } catch { $('cast-list').textContent = 'Oyuncu bilgisi alınamadı.'; }
+  } catch {
+    if (requestId === detailRequestId && dialog.open) $('cast-list').textContent = 'Oyuncu bilgisi alınamadı.';
+  }
 }
 
 // Butonlar dinamik oluşturulduğundan olay delegasyonu kullanılıyor.
@@ -178,6 +196,14 @@ document.addEventListener('click', event => {
   const key = action?.dataset.key;
   if (action && key) {
     if (action.dataset.action === 'details') void showDetails(key);
+    if (action.dataset.action === 'detail-add') {
+      const item = locate(key);
+      if (item && detailsFacade.addToWatchlist(item, preferences.getSnapshot().defaultStatus)) {
+        notice(`${item.title} listene eklendi.`);
+        void showDetails(key);
+      }
+      updateCommandButtons();
+    }
     if (action.dataset.action === 'remove') {
       runCommand(new RemoveMediaCommand(watchlist, key), 'Listeden kaldırıldı.');
     }
@@ -193,6 +219,14 @@ document.addEventListener('change', event => {
   const action = target.dataset.action;
   const key = target.dataset.key;
   if (!key) return;
+  if (action === 'detail-status') {
+    if (detailsFacade.updateStatus(key, target.value as WatchStatus)) { notice('İzleme durumu güncellendi.'); void showDetails(key); }
+    updateCommandButtons();
+  }
+  if (action === 'detail-rating') {
+    if (detailsFacade.updateRating(key, target.value ? Number(target.value) : null)) { notice('Puanın kaydedildi.'); void showDetails(key); }
+    updateCommandButtons();
+  }
   if (action === 'status') {
     runCommand(new ChangeWatchStatusCommand(watchlist, key, target.value as WatchStatus), 'İzleme durumu güncellendi.');
   }
