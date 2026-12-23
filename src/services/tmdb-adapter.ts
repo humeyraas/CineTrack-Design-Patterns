@@ -1,7 +1,7 @@
 import { MediaDetails, MediaKind } from "../core/models.js";
 
 /** Adapter - Target: uygulamanın dış veri kaynağından beklediği sözleşme. */
-export interface CatalogPage { items: MediaDetails[]; page: number; totalPages: number; }
+export interface CatalogPage { items: MediaDetails[]; page: number; totalPages: number; source?: "tmdb" | "demo"; fallback?: boolean; }
 export interface CastMember { name: string; character: string; profilePath: string | null; }
 export interface IMediaCatalog {
   search(query: string): Promise<MediaDetails[]>;
@@ -25,7 +25,7 @@ export interface TmdbResult {
   vote_average?: number;
   genre_ids?: number[];
 }
-interface TmdbSearchResponse { results: TmdbResult[]; page?: number; total_pages?: number; }
+interface TmdbSearchResponse { results: TmdbResult[]; page?: number; total_pages?: number; source?: "tmdb" | "demo"; fallback?: boolean; }
 interface TmdbCreditsResponse { cast: Array<{ name: string; character?: string; profile_path?: string | null }> }
 
 /** Adapter - Adaptee: ham dış JSON'u sunan sınıf. */
@@ -61,7 +61,7 @@ export class TmdbCatalogAdapter implements IMediaCatalog {
     const items = raw.results
       .filter(record => (record.media_type === "movie" || record.media_type === "tv") && Number.isInteger(record.id))
       .map(record => this.convert(record));
-    return { items, page: raw.page ?? page, totalPages: raw.total_pages ?? 1 };
+    return { items, page: raw.page ?? page, totalPages: raw.total_pages ?? 1, source: raw.source, fallback: raw.fallback };
   }
   public async getCast(kind: MediaKind, id: number): Promise<string[]> {
     return (await this.getCastMembers(kind, id)).slice(0, 7).map(actor => actor.name);

@@ -49,15 +49,19 @@ const server = http.createServer(async (req, res) => {
       const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
       const requestedPage = Number(url.searchParams.get("page") || 1);
       const page = Number.isSafeInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, 100)) : 1;
-      if (!token) return json(res, 200, demoSearch(q));
+      if (!token) return json(res, 200, { ...demoSearch(q), source: "demo", fallback: false });
       // Boş arama -> haftanın öne çıkan film ve dizileri; metin -> TMDB çoklu arama.
       const route = q
         ? `/search/multi?query=${encodeURIComponent(q)}&include_adult=false&language=tr-TR&page=${page}`
         : `/trending/all/week?language=tr-TR&page=${page}`;
-      const data = await tmdbGet(route);
-      const results = (data.results || [])
-        .filter(item => (item.media_type === "movie" || item.media_type === "tv") && Number.isInteger(item.id) && item.id > 0);
-      return json(res, 200, { results, page: Number(data.page) || page, total_pages: Math.min(100, Number(data.total_pages) || 1) });
+      try {
+        const data = await tmdbGet(route);
+        const results = (data.results || []).filter(item => (item.media_type === "movie" || item.media_type === "tv") && Number.isSafeInteger(item.id) && item.id > 0);
+        return json(res, 200, { results, page: Number(data.page) || page, total_pages: Math.min(100, Number(data.total_pages) || 1), source: "tmdb", fallback: false });
+      } catch (error) {
+        console.warn("TMDB araması başarısız; demo kataloğa geçildi:", error instanceof Error ? error.message : error);
+        return json(res, 200, { ...demoSearch(q), source: "demo", fallback: true });
+      }
     }
     if (url.pathname === "/api/credits") {
       const kind = url.searchParams.get("type");
@@ -67,8 +71,14 @@ const server = http.createServer(async (req, res) => {
         const item = demo.results.find(item => item.media_type === kind && item.id === id);
         return json(res, 200, { cast: (item?.cast || []).map(name => ({ name, character: "", profile_path: null })) });
       }
-      const data = await tmdbGet(`/${kind}/${id}/credits?language=tr-TR`);
-      return json(res, 200, { cast: (data.cast || []).slice(0, 12).map(person => ({ name: person.name, character: person.character || "", profile_path: person.profile_path || null })) });
+      try {
+        const data = await tmdbGet(`/${kind}/${id}/credits?language=tr-TR`);
+        return json(res, 200, { cast: (data.cast || []).slice(0, 12).map(person => ({ name: person.name, character: person.character || "", profile_path: person.profile_path || null })) });
+      } catch (error) {
+        console.warn("TMDB oyuncu isteği başarısız; örnek oyuncular kullanılıyor:", error instanceof Error ? error.message : error);
+        const item = demo.results.find(item => item.media_type === kind && item.id === id);
+        return json(res, 200, { cast: (item?.cast || []).map(name => ({ name, character: "", profile_path: null })) });
+      }
     }
     return await serveFile(res, decodeURIComponent(url.pathname));
   } catch (err) {

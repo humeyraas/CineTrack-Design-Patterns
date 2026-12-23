@@ -7,7 +7,10 @@ import { ActivityLogObserver, StatisticsObserver } from './core/observer.js';
 import { WatchlistSorter, NewestFirstStrategy, PersonalRatingStrategy, TitleAZStrategy } from './core/strategy.js';
 import { UserPreferences, SortPreference } from './core/preferences.js';
 import { CineTrackFacade } from './services/cinetrack-facade.js';
-import { CollectionStore, ICollectionNode, MediaCollection, MediaItemLeaf } from './core/composite.js';
+import { CollectionStore } from './core/composite.js';
+import { createMediaCardRenderer, escapeHTML, toKey } from './ui/media-card.js';
+import { renderCollectionView } from './ui/collection-view.js';
+import { DetailsController } from './ui/details-controller.js';
 
 /** CineTrack UI - GoF kalıpları hazır araçlar yerine kendi sınıflarımızla uygulanır. */
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -35,15 +38,11 @@ let searchResults: MediaDetails[] = [];
 let currentPage = 1;
 let totalPages = 1;
 let searchRequestId = 0;
-let detailRequestId = 0;
 let activeFilter = 'all';
 let activeView: 'discover' | 'watchlist' | 'stats' | 'preferences' | 'collections' = 'discover';
 let toastTimeout = 0;
-const escapeHTML = (value: string): string => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
-const labelStatus = (v: WatchStatus): string => ({ planned: 'İzleyeceğim', watching: 'İzliyorum', completed: 'Tamamladım' })[v];
-const toKey = (m: MediaDetails): string => `${m.kind}:${m.id}`;
-const imgUrl = (path: string | null): string | null => path && /^\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(path) ? `https://image.tmdb.org/t/p/w500${path}` : null;
-const year = (date: string): string => /^\d{4}/.test(date) ? date.slice(0, 4) : 'Yıl bilinmiyor';
+const mediaCard = createMediaCardRenderer(factory, watchlist);
+const renderCollections = (): void => renderCollectionView(collections, watchlist);
 
 function notice(message: string): void {
   const el = $('toast');
@@ -51,25 +50,6 @@ function notice(message: string): void {
   el.classList.add('visible');
   window.clearTimeout(toastTimeout);
   toastTimeout = window.setTimeout(() => el.classList.remove('visible'), 2700);
-}
-
-function mediaCard(details: MediaDetails, listMode: boolean): string {
-  const media: Media = factory.create(details); // Factory Method oluşturma süreci aktif kullanılır
-  const item = watchlist.getByKey(media.key);
-  const poster = imgUrl(details.posterPath);
-  const color = media.kind === 'movie' ? 'movie' : 'series';
-  const image = poster
-    ? `<img class="poster-image" src="${poster}" alt="${escapeHTML(media.title)} afişi" loading="lazy" referrerpolicy="no-referrer" />`
-    : `<div class="poster-fallback ${color}"><span>${media.kind === 'movie' ? '◈' : '▣'}</span><strong>${escapeHTML(media.title)}</strong></div>`;
-  const actions = listMode
-    ? `<div class="card-actions"><select aria-label="${escapeHTML(media.title)} izleme durumu" data-action="status" data-key="${media.key}"><option value="planned" ${item?.status === 'planned' ? 'selected' : ''}>İzleyeceğim</option><option value="watching" ${item?.status === 'watching' ? 'selected' : ''}>İzliyorum</option><option value="completed" ${item?.status === 'completed' ? 'selected' : ''}>Tamamladım</option></select>
-      <select aria-label="${escapeHTML(media.title)} kişisel puanı" data-action="rating" data-key="${media.key}"><option value="">Puan ver</option>${Array.from({ length: 10 }, (_, index) => `<option value="${index + 1}" ${item?.personalRating === index + 1 ? 'selected' : ''}>${index + 1}/10</option>`).join('')}</select>
-      <button class="remove-btn" data-action="remove" data-key="${media.key}" title="Listeden çıkar" aria-label="Listeden çıkar">✕</button></div>`
-    : `<button class="add-btn ${item ? 'already' : ''}" data-action="add" data-key="${media.key}" ${item ? 'disabled' : ''}>${item ? '✓ Listemde' : '+ Listeme ekle'}</button>`;
-  return `<article class="media-card" data-key="${media.key}">
-    <button class="poster-click" data-action="details" data-key="${media.key}" aria-label="${escapeHTML(media.title)} detayları"><div class="poster">${image}<span class="kind-pill">${media.getTypeLabel()}</span></div></button>
-    <div class="card-body"><div class="card-meta"><span>${escapeHTML(year(details.releaseDate))}</span><span class="rating">★ ${Number.isFinite(details.voteAverage) ? details.voteAverage.toFixed(1) : '–'}</span></div>
-    <button class="title-click" data-action="details" data-key="${media.key}">${escapeHTML(media.title)}</button><p>${escapeHTML(details.overview || 'Açıklama yok.')}</p>${actions}</div></article>`;
 }
 
 function renderDiscover(): void {
@@ -113,35 +93,6 @@ function renderPreferences(): void {
   $<HTMLSelectElement>('preferred-sort-select').value = options.sort;
 }
 
-/** Composite: MediaItemLeaf ve MediaCollection aynı arayüzle özyinelemeli çizilir. */
-function collectionNodeHTML(node: ICollectionNode): string {
-  if (node instanceof MediaItemLeaf) {
-    const key = toKey(node.media);
-    return `<div class="collection-leaf"><button class="collection-film" data-action="details" data-key="${key}" title="Yapım detayını aç">${escapeHTML(node.name)}</button><span>${node.media.kind === 'movie' ? 'Film' : 'Dizi'}</span><button class="collection-delete" data-collection-delete="${node.id}" aria-label="Koleksiyondan çıkar">✕</button></div>`;
-  }
-  if (node instanceof MediaCollection) {
-    return `<div class="collection-group"><div class="collection-group-head"><div>📁 <strong>${escapeHTML(node.name)}</strong><small>${node.getItemCount()} yapım (alt koleksiyonlar dâhil)</small></div><button class="collection-delete" data-collection-delete="${node.id}" aria-label="Koleksiyonu sil">Sil</button></div><div class="collection-children">${node.getChildren().length ? node.getChildren().map(collectionNodeHTML).join('') : '<p class="empty-small">Bu koleksiyon henüz boş.</p>'}</div></div>`;
-  }
-  return '';
-}
-function renderCollections(): void {
-  const roots = collections.getRoots();
-  $('collection-tree').innerHTML = roots.length
-    ? roots.map(collectionNodeHTML).join('')
-    : '<p class="empty-small">Henüz bir koleksiyonun yok. Örneğin “Bilim Kurgu” oluşturabilirsin.</p>';
-  const options = collections.getAllCollections();
-  $<HTMLSelectElement>('collection-parent').innerHTML = '<option value="">Ana koleksiyon</option>' + options.map(c => `<option value="${c.id}">${'— '.repeat(c.depth)}${escapeHTML(c.name)}</option>`).join('');
-  $<HTMLSelectElement>('collection-target').innerHTML = options.length
-    ? options.map(c => `<option value="${c.id}">${'— '.repeat(c.depth)}${escapeHTML(c.name)}</option>`).join('')
-    : '<option value="">Önce koleksiyon oluştur</option>';
-  const items = watchlist.getItems();
-  $<HTMLSelectElement>('collection-media').innerHTML = items.length
-    ? items.map(item => `<option value="${toKey(item.media)}">${escapeHTML(item.media.title)} (${item.media.kind === 'movie' ? 'Film' : 'Dizi'})</option>`).join('')
-    : '<option value="">Önce Listem bölümüne yapım ekle</option>';
-  $<HTMLButtonElement>('collection-add-media').disabled = !options.length || !items.length;
-  $('collection-count').textContent = String(roots.reduce((total, c) => total + c.getItemCount(), 0));
-}
-
 function setView(view: typeof activeView): void {
   activeView = view;
   for (const name of ['discover', 'watchlist', 'stats', 'preferences', 'collections'] as const) {
@@ -164,9 +115,16 @@ async function runSearch(page = 1): Promise<void> {
     searchResults = response.items;
     currentPage = response.page;
     totalPages = response.totalPages;
-    $('catalog-message').textContent = query
+    // Kullanıcıya gösterilen kaynak her arama yanıtına göre belirlenir.
+    $('mode-badge').textContent = response.source === 'demo'
+      ? (response.fallback ? '⚠ TMDB erişilemiyor · Demo' : '● Demo mod')
+      : '● TMDB canlı';
+    const header = query
       ? `“${query}” araması · ${searchResults.length} yapım · Sayfa ${currentPage}`
       : `Bu haftanın öne çıkan film ve dizileri · Sayfa ${currentPage}`;
+    $('catalog-message').textContent = response.fallback
+      ? `TMDB bağlantısı kurulamadı. Örnek katalog gösteriliyor; bağlantı düzelince Ara'ya tekrar basabilirsin. ${header}`
+      : header;
     renderDiscover();
     if (page > 1) $('discover-section').scrollIntoView({ behavior: 'smooth' });
   } catch (error) {
@@ -182,42 +140,8 @@ async function runSearch(page = 1): Promise<void> {
 function locate(key: string): MediaDetails | undefined {
   return searchResults.find(item => toKey(item) === key) ?? watchlist.getByKey(key)?.media ?? collections.findMedia(key);
 }
-async function showDetails(key: string): Promise<void> {
-  const details = locate(key);
-  if (!details) return notice('Yapım bulunamadı.');
-  const requestId = ++detailRequestId;
-  // Facade: model, liste üyeliği ve oyuncu isteği tek yerden hazırlanır.
-  const { media, watchlistItem, castPromise } = detailsFacade.prepareDetails(details);
-  const poster = imgUrl(details.posterPath);
-  const savedControls = watchlistItem
-    ? `<div class="detail-watchlist"><strong>Listemde</strong>
-      <label>İzleme durumu <select data-action="detail-status" data-key="${media.key}">
-        <option value="planned" ${watchlistItem.status === 'planned' ? 'selected' : ''}>İzleyeceğim</option>
-        <option value="watching" ${watchlistItem.status === 'watching' ? 'selected' : ''}>İzliyorum</option>
-        <option value="completed" ${watchlistItem.status === 'completed' ? 'selected' : ''}>Tamamladım</option>
-      </select></label>
-      <label>Puanım <select data-action="detail-rating" data-key="${media.key}">
-        <option value="">Puan yok</option>
-        ${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}" ${watchlistItem.personalRating === i + 1 ? 'selected' : ''}>${i + 1}/10</option>`).join('')}
-      </select></label></div>`
-    : `<button class="primary-btn" data-action="detail-add" data-key="${media.key}">+ Listeme ekle</button>`;
-  $('details-content').innerHTML = `<div class="detail-layout"><div class="detail-poster">${poster ? `<img src="${poster}" alt="${escapeHTML(media.title)} afişi" />` : `<div class="poster-fallback ${media.kind === 'movie' ? 'movie' : 'series'}"><span>◈</span><strong>${escapeHTML(media.title)}</strong></div>`}</div><div class="detail-text"><span class="eyebrow">${media.getTypeLabel().toUpperCase()} · ${media.getDateLabel().toUpperCase()} ${escapeHTML(year(details.releaseDate))}</span><h2>${escapeHTML(media.title)}</h2><span class="detail-rating">★ ${Number.isFinite(details.voteAverage) ? details.voteAverage.toFixed(1) : '–'} / 10</span><p>${escapeHTML(details.overview)}</p>${savedControls}<h3>Oyuncular</h3><div id="cast-list" class="cast-list">Oyuncular yükleniyor…</div></div></div>`;
-  const dialog = $<HTMLDialogElement>('details-modal');
-  if (!dialog.open) dialog.showModal();
-  try {
-    const cast = await castPromise;
-    if (requestId !== detailRequestId || !dialog.open) return;
-    $('cast-list').innerHTML = cast.length
-      ? `<div class="cast-grid">${cast.map(actor => {
-          const photo = actor.profilePath && /^\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(actor.profilePath)
-            ? `https://image.tmdb.org/t/p/w185${actor.profilePath}` : null;
-          return `<div class="cast-member">${photo ? `<img src="${photo}" alt="${escapeHTML(actor.name)}" loading="lazy" />` : '<div class="cast-placeholder">★</div>'}<strong>${escapeHTML(actor.name)}</strong><small>${escapeHTML(actor.character)}</small></div>`;
-        }).join('')}</div>`
-      : 'Oyuncu bilgisi bulunamadı.';
-  } catch {
-    if (requestId === detailRequestId && dialog.open) $('cast-list').textContent = 'Oyuncu bilgisi alınamadı.';
-  }
-}
+const detailsController = new DetailsController(detailsFacade, locate, notice);
+const showDetails = (key: string): Promise<void> => detailsController.open(key);
 
 // Butonlar dinamik oluşturulduğundan olay delegasyonu kullanılıyor.
 document.addEventListener('click', event => {
