@@ -98,3 +98,35 @@ html[data-theme="light"] .poster-fallback { color:#f5f6fd; }
 html[data-theme="light"] .detail-watchlist { background:#f6f8fc;border-color:#d6e0ed; }
 html[data-theme="light"] .detail-watchlist label { color:#4d5e75; }
 html[data-theme="light"] .detail-watchlist>strong { color:#87622d; }
+
+/* Composite: hiyerarşik koleksiyonlar */
+.collection-tools { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0 25px; }
+.collection-panel { display:flex;flex-direction:column;gap:12px;background:#172131;border:1px solid #29364a;border-radius:16px;padding:20px; }
+.collection-panel h3 { margin:0 0 2px; }
+.collection-panel label { display:flex;flex-direction:column;gap:7px;font-size:13px;color:#a7b4c8; }
+.collection-panel select,.collection-panel input { width:100%;box-sizing:border-box;padding:12px;background:#202d40;color:#fff;border:1px solid #3b506a;border-radius:8px; }
+.collection-panel button:disabled { opacity:.4;cursor:not-allowed; }
+.collection-counter { color:#a7b4c8; }
+.collection-tree { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px;align-items:start; }
+.collection-group { background:#172131;border:1px solid #304258;border-radius:12px;padding:15px;min-width:0; }
+.collection-group-head { display:flex;justify-content:space-between;align-items:start;gap:12px; }
+.collection-group-head strong { color:#f1f4fa; }
+.collection-group-head small { display:block;color:#99a9be;margin:5px 0 0 24px;font-size:11px; }
+.collection-children { border-left:2px solid #425671;margin:12px 0 0 12px;padding:2px 0 2px 12px; }
+.collection-children .collection-group { margin:9px 0;border-radius:8px;background:#202c40; }
+.collection-leaf { display:flex;align-items:center;gap:10px;margin:8px 0;padding:9px 11px;background:#233149;border-radius:8px; }
+.collection-film { flex:1;min-width:0;text-align:left;background:none;border:0;color:#f0f4fa;cursor:pointer;overflow:hidden;text-overflow:ellipsis; }
+.collection-leaf span { color:#a8b9cf;font-size:11px; }
+.collection-delete { background:transparent;border:1px solid #526078;border-radius:7px;padding:6px 9px;color:#d4dae4;cursor:pointer; }
+.collection-delete:hover { background:#503a44; }
+@media(max-width:800px){ .collection-tools {grid-template-columns:1fr;} }
+html[data-theme="light"] .collection-panel,html[data-theme="light"] .collection-group {background:#fff;border-color:#d7e0ed;}
+html[data-theme="light"] .collection-panel label,html[data-theme="light"] .collection-counter {color:#475569;}
+html[data-theme="light"] .collection-panel select,html[data-theme="light"] .collection-panel input {background:#fff;color:#1e293b;border-color:#cbd5e1;}
+html[data-theme="light"] .collection-group-head strong {color:#1e293b;}
+html[data-theme="light"] .collection-group-head small {color:#66758a;}
+html[data-theme="light"] .collection-children {border-color:#d3dce9;}
+html[data-theme="light"] .collection-children .collection-group {background:#f4f7fb;}
+html[data-theme="light"] .collection-leaf {background:#f1f5fa;}
+html[data-theme="light"] .collection-film {color:#1d2c42;}
+html[data-theme="light"] .collection-delete {color:#42536c;border-color:#b6c4d8;}

@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CollectionStore, MediaCollection, MediaItemLeaf } from '../dist/src/core/composite.js';
+const media = (id=1,title='Interstellar')=>({id,kind:'movie',title,overview:'',releaseDate:'2014-11-05',posterPath:null,backdropPath:null,voteAverage:8,genreIds:[]});
+const storage = () => {const values=new Map();return {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};};
+test('Composite: leaf tek yapım sayar ve bileşik düğüm alt koleksiyonları da sayar',()=>{
+  const main=new MediaCollection('main','Bilim Kurgu');
+  const sub=new MediaCollection('sub','Uzay Filmleri');
+  assert.equal(sub.add(new MediaItemLeaf('leaf1',media())),true);
+  assert.equal(main.add(sub),true);
+  assert.equal(main.getItemCount(),1);
+  assert.deepEqual(main.getMediaKeys(),['movie:1']);
+  assert.equal(main.add(new MediaItemLeaf('leaf2',media(2,'Arrival'))),true);
+  assert.equal(main.getItemCount(),2);
+  assert.equal(main.remove('leaf1'),true);
+  assert.equal(main.getItemCount(),1);
+});
+test('Composite: bir bileşik nesne kendisini çocuk yapamaz',()=>{
+  const parent=new MediaCollection('parent','Ana');
+  const nested=new MediaCollection('nested','Alt');
+  assert.equal(parent.add(nested),true);
+  assert.equal(parent.add(parent),false);
+  assert.equal(nested.add(parent),false);
+});
+test('CollectionStore: kök ve alt koleksiyon, yapım ve kalıcılık',()=>{
+  const mem=storage();
+  const store=new CollectionStore(mem);
+  assert.equal(store.createCollection('Bilim Kurgu'),true);
+  const rootId=store.getAllCollections()[0].id;
+  assert.equal(store.createCollection('Uzay Filmleri',rootId),true);
+  const childId=store.getAllCollections()[1].id;
+  assert.equal(store.addMedia(childId,media()),true);
+  assert.equal(store.addMedia(childId,media()),false);
+  assert.equal(store.getRoots()[0].getItemCount(),1);
+  const restored=new CollectionStore(mem);
+  assert.deepEqual(restored.getAllCollections().map(x=>x.name),['Bilim Kurgu','Uzay Filmleri']);
+  assert.equal(restored.getRoots()[0].getItemCount(),1);
+  assert.equal(restored.findMedia('movie:1').title,'Interstellar');
+  assert.equal(restored.removeNode(childId),true);
+  assert.equal(restored.getRoots()[0].getItemCount(),0);
+});
+test('CollectionStore: bozuk kayıt ve geçersiz üst koleksiyon güvenle reddedilir',()=>{
+  const mem=storage();mem.setItem('cinetrack-collections-v1','{not-json');
+  const store=new CollectionStore(mem);
+  assert.equal(store.getRoots().length,0);
+  assert.equal(store.createCollection('',null),false);
+  assert.equal(store.createCollection('Alt','eksik-id'),false);
+  assert.equal(store.createCollection('Birinci'),true);
+  assert.equal(store.createCollection('birinci'),false);
+});

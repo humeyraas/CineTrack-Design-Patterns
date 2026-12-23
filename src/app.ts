@@ -7,6 +7,7 @@ import { ActivityLogObserver, StatisticsObserver } from './core/observer.js';
 import { WatchlistSorter, NewestFirstStrategy, PersonalRatingStrategy, TitleAZStrategy } from './core/strategy.js';
 import { UserPreferences, SortPreference } from './core/preferences.js';
 import { CineTrackFacade } from './services/cinetrack-facade.js';
+import { CollectionStore, ICollectionNode, MediaCollection, MediaItemLeaf } from './core/composite.js';
 
 /** CineTrack UI - GoF kalıpları hazır araçlar yerine kendi sınıflarımızla uygulanır. */
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -22,6 +23,7 @@ document.documentElement.dataset.theme = savedPreferences.theme;
 const watchlist = new WatchlistStore(localStorage); // Observer: ConcreteSubject
 const commandManager = new CommandManager(); // Command: Invoker
 const detailsFacade = new CineTrackFacade(catalog, factory, watchlist, commandManager); // Facade: tek detay akışı
+const collections = new CollectionStore(localStorage); // Composite: iç içe yapım koleksiyonları
 const sortStrategy = (sort: SortPreference) => sort === 'rating' ? new PersonalRatingStrategy()
   : sort === 'title' ? new TitleAZStrategy() : new NewestFirstStrategy();
 const sorter = new WatchlistSorter(sortStrategy(savedPreferences.sort)); // Strategy: Context
@@ -35,7 +37,7 @@ let totalPages = 1;
 let searchRequestId = 0;
 let detailRequestId = 0;
 let activeFilter = 'all';
-let activeView: 'discover' | 'watchlist' | 'stats' | 'preferences' = 'discover';
+let activeView: 'discover' | 'watchlist' | 'stats' | 'preferences' | 'collections' = 'discover';
 let toastTimeout = 0;
 const escapeHTML = (value: string): string => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
 const labelStatus = (v: WatchStatus): string => ({ planned: 'İzleyeceğim', watching: 'İzliyorum', completed: 'Tamamladım' })[v];
@@ -99,6 +101,7 @@ function renderStats(values: { total: number; planned: number; watching: number;
   $('status-bars').innerHTML = bars;
   renderWatchlist();
   renderDiscover();
+  if (activeView === 'collections') renderCollections();
 }
 function renderActivity(entries: readonly { message: string; createdAt: string }[]): void {
   $('activity-feed').innerHTML = entries.length ? entries.map(entry => `<div class="activity-row"><span class="activity-dot"></span><div><p>${escapeHTML(entry.message)}</p><small>${escapeHTML(entry.createdAt)}</small></div></div>`).join('') : '<p class="empty-small">Henüz işlem yok. İzleme listene bir yapım ekle.</p>';
@@ -109,14 +112,45 @@ function renderPreferences(): void {
   $<HTMLSelectElement>('default-status-select').value = options.defaultStatus;
   $<HTMLSelectElement>('preferred-sort-select').value = options.sort;
 }
+
+/** Composite: MediaItemLeaf ve MediaCollection aynı arayüzle özyinelemeli çizilir. */
+function collectionNodeHTML(node: ICollectionNode): string {
+  if (node instanceof MediaItemLeaf) {
+    const key = toKey(node.media);
+    return `<div class="collection-leaf"><button class="collection-film" data-action="details" data-key="${key}" title="Yapım detayını aç">${escapeHTML(node.name)}</button><span>${node.media.kind === 'movie' ? 'Film' : 'Dizi'}</span><button class="collection-delete" data-collection-delete="${node.id}" aria-label="Koleksiyondan çıkar">✕</button></div>`;
+  }
+  if (node instanceof MediaCollection) {
+    return `<div class="collection-group"><div class="collection-group-head"><div>📁 <strong>${escapeHTML(node.name)}</strong><small>${node.getItemCount()} yapım (alt koleksiyonlar dâhil)</small></div><button class="collection-delete" data-collection-delete="${node.id}" aria-label="Koleksiyonu sil">Sil</button></div><div class="collection-children">${node.getChildren().length ? node.getChildren().map(collectionNodeHTML).join('') : '<p class="empty-small">Bu koleksiyon henüz boş.</p>'}</div></div>`;
+  }
+  return '';
+}
+function renderCollections(): void {
+  const roots = collections.getRoots();
+  $('collection-tree').innerHTML = roots.length
+    ? roots.map(collectionNodeHTML).join('')
+    : '<p class="empty-small">Henüz bir koleksiyonun yok. Örneğin “Bilim Kurgu” oluşturabilirsin.</p>';
+  const options = collections.getAllCollections();
+  $<HTMLSelectElement>('collection-parent').innerHTML = '<option value="">Ana koleksiyon</option>' + options.map(c => `<option value="${c.id}">${'— '.repeat(c.depth)}${escapeHTML(c.name)}</option>`).join('');
+  $<HTMLSelectElement>('collection-target').innerHTML = options.length
+    ? options.map(c => `<option value="${c.id}">${'— '.repeat(c.depth)}${escapeHTML(c.name)}</option>`).join('')
+    : '<option value="">Önce koleksiyon oluştur</option>';
+  const items = watchlist.getItems();
+  $<HTMLSelectElement>('collection-media').innerHTML = items.length
+    ? items.map(item => `<option value="${toKey(item.media)}">${escapeHTML(item.media.title)} (${item.media.kind === 'movie' ? 'Film' : 'Dizi'})</option>`).join('')
+    : '<option value="">Önce Listem bölümüne yapım ekle</option>';
+  $<HTMLButtonElement>('collection-add-media').disabled = !options.length || !items.length;
+  $('collection-count').textContent = String(roots.reduce((total, c) => total + c.getItemCount(), 0));
+}
+
 function setView(view: typeof activeView): void {
   activeView = view;
-  for (const name of ['discover', 'watchlist', 'stats', 'preferences'] as const) {
+  for (const name of ['discover', 'watchlist', 'stats', 'preferences', 'collections'] as const) {
     $(`${name}-section`).classList.toggle('hidden', name !== view);
   }
   document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach(btn => btn.classList.toggle('active', btn.dataset.view === view));
   $('hero').classList.toggle('hidden', view !== 'discover');
   if (view === 'watchlist') renderWatchlist();
+  if (view === 'collections') renderCollections();
   if (view === 'stats') { stats.recalculate(watchlist.getItems()); renderActivity(activity.getEntries()); }
   if (view === 'preferences') renderPreferences();
 }
@@ -146,7 +180,7 @@ async function runSearch(page = 1): Promise<void> {
   }
 }
 function locate(key: string): MediaDetails | undefined {
-  return searchResults.find(item => toKey(item) === key) ?? watchlist.getByKey(key)?.media;
+  return searchResults.find(item => toKey(item) === key) ?? watchlist.getByKey(key)?.media ?? collections.findMedia(key);
 }
 async function showDetails(key: string): Promise<void> {
   const details = locate(key);
@@ -189,7 +223,7 @@ async function showDetails(key: string): Promise<void> {
 document.addEventListener('click', event => {
   const target = event.target as HTMLElement;
   const nav = target.closest<HTMLButtonElement>('[data-view]');
-  if (nav?.dataset.view && ['discover', 'watchlist', 'stats', 'preferences'].includes(nav.dataset.view)) {
+  if (nav?.dataset.view && ['discover', 'watchlist', 'stats', 'preferences', 'collections'].includes(nav.dataset.view)) {
     setView(nav.dataset.view as typeof activeView); return;
   }
   const action = target.closest<HTMLElement>('[data-action]');
@@ -210,6 +244,14 @@ document.addEventListener('click', event => {
     if (action.dataset.action === 'add') {
       const item = locate(key);
       if (item) runCommand(new AddMediaCommand(watchlist, item, preferences.getSnapshot().defaultStatus), `${item.title} listene eklendi.`);
+    }
+  }
+  const collectionDelete = target.closest<HTMLElement>('[data-collection-delete]');
+  if (collectionDelete?.dataset.collectionDelete) {
+    const id = collectionDelete.dataset.collectionDelete;
+    const group = collections.findCollection(id);
+    if ((!group || window.confirm(`“${group.name}” koleksiyonunu ve içindekileri silmek istiyor musun?`)) && collections.removeNode(id)) {
+      notice('Koleksiyondan çıkarıldı.'); renderCollections();
     }
   }
   if (target.closest('#empty-discover')) setView('discover');
@@ -242,6 +284,23 @@ $('undo-button').addEventListener('click', () => {
 $('redo-button').addEventListener('click', () => {
   if (commandManager.redo()) notice('İşlem yeniden uygulandı.');
   updateCommandButtons();
+});
+$('collection-create').addEventListener('click', () => {
+  const input = $<HTMLInputElement>('collection-name');
+  const parentId = $<HTMLSelectElement>('collection-parent').value || null;
+  if (collections.createCollection(input.value, parentId)) {
+    input.value = '';
+    renderCollections();
+    notice('Koleksiyon oluşturuldu.');
+  } else notice('Koleksiyon adı boş/tekrarlı olabilir veya geçerli bir üst koleksiyon seçmelisin.');
+});
+$('collection-add-media').addEventListener('click', () => {
+  const target = $<HTMLSelectElement>('collection-target').value;
+  const mediaKey = $<HTMLSelectElement>('collection-media').value;
+  const media = watchlist.getByKey(mediaKey)?.media;
+  if (target && media && collections.addMedia(target, media)) {
+    renderCollections(); notice('Yapım koleksiyona eklendi.');
+  } else notice('Bu yapım seçilen koleksiyonda olabilir.');
 });
 $('search-button').addEventListener('click', () => void runSearch(1));
 $<HTMLInputElement>('search-input').addEventListener('keydown', event => { if (event.key === 'Enter') void runSearch(1); });

@@ -18,6 +18,7 @@
         <button class="nav-link active" data-view="discover">Keşfet</button>
         <button class="nav-link" data-view="watchlist">Listem <span id="nav-count" class="nav-count">0</span></button>
         <button class="nav-link" data-view="stats">İstatistikler</button>
+        <button class="nav-link" data-view="collections">Koleksiyonlar</button>
         <button class="nav-link" data-view="preferences">Tercihler</button>
       </nav>
       <div class="mode-badge" id="mode-badge">● Demo mod</div>
@@ -46,6 +47,14 @@
     <section class="content-section hidden" id="stats-section">
       <div class="section-top"><div><span class="eyebrow">SİNEMA GÜNLÜĞÜN</span><h2>İstatistikler & etkinlik</h2><p>İzleme alışkanlığını ve son işlemlerini gör.</p></div></div>
       <div class="analytics-layout"><article class="info-panel"><h3>İzleme durumları</h3><div id="status-bars" class="status-bars"></div></article><article class="info-panel"><h3>Son işlemler</h3><div id="activity-feed" class="activity-feed"><p class="empty-small">Henüz işlem yok.</p></div></article></div>
+    </section>
+    <section class="content-section hidden" id="collections-section">
+      <div class="section-top"><div><span class="eyebrow">KENDİ ARŞİVİNİ DÜZENLE</span><h2>Koleksiyonlar</h2><p>İç içe koleksiyonlar oluştur, listendeki film ve dizileri istediğin koleksiyona ekle.</p></div><span class="collection-counter"><strong id="collection-count">0</strong> yapım</span></div>
+      <div class="collection-tools">
+        <div class="collection-panel"><h3>Koleksiyon oluştur</h3><label>Koleksiyon adı<input id="collection-name" placeholder="Örn. Uzay Filmleri" maxlength="55" /></label><label>Üst koleksiyon<select id="collection-parent"><option value="">Ana koleksiyon</option></select></label><button class="primary-btn" type="button" id="collection-create">+ Koleksiyon oluştur</button></div>
+        <div class="collection-panel"><h3>Listemden yapım ekle</h3><label>Film veya dizi<select id="collection-media"><option value="">Henüz yapım yok</option></select></label><label>Hedef koleksiyon<select id="collection-target"><option value="">Önce koleksiyon oluştur</option></select></label><button class="primary-btn" type="button" id="collection-add-media">+ Koleksiyona ekle</button></div>
+      </div>
+      <div id="collection-tree" class="collection-tree"></div>
     </section>
     <section class="content-section hidden" id="preferences-section">
       <div class="section-top"><div><span class="eyebrow">KİŞİSEL AYARLARIN</span><h2>Tercihler</h2><p>Seçimlerin bu tarayıcıda saklanır; sayfayı yenilesen de korunur.</p></div></div>
