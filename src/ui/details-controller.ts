@@ -52,3 +52,4 @@ export class DetailsController {
     if (requestId === this.requestId && dialog.open) element('cast-list').textContent = 'Oyuncu bilgisi alınamadı.';
   }
 }
+}
